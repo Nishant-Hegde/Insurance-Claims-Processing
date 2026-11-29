@@ -1,15 +1,20 @@
-"""ClaimGuard embedding service.
+"""ClaimGuard embedding service — Render-ready entrypoint.
 
-    POST /embed   {"text": "..."} -> {model_name, model_version, dimension, embedding}
-    GET  /health  -> model status
+Endpoints:
+    POST /embed   {\"text\": \"...\"} -> {model_name, model_version, dimension, embedding}
+    GET  /health  -> model load status (200 always; check status field)
 
-Run (from embedding-service/):
-    .venv\\Scripts\\python -m uvicorn app:app --host 127.0.0.1 --port %EMBEDDING_PORT%
-or simply:
-    .venv\\Scripts\\python app.py        (uses EMBEDDING_PORT, default 8001)
+Production start (Render injects PORT):
+    uvicorn app:app --host 0.0.0.0 --port $PORT
 
-The service holds no data and never touches the database. The Next.js backend calls it
-and passes the vector to the database (sp_screen_claim / reference-case inserts).
+Local start (uses EMBEDDING_PORT env var, default 8001):
+    .venv\\Scripts\\python app.py
+or:
+    .venv\\Scripts\\python -m uvicorn app:app --host 127.0.0.1 --port 8001
+
+The service holds no data and never touches the database.  The Next.js backend
+calls it and passes the vector to the database (sp_screen_claim / reference-case
+inserts).
 """
 from __future__ import annotations
 
@@ -84,5 +89,11 @@ async def embed(req: EmbedRequest) -> EmbedResponse:
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host=os.environ.get("EMBEDDING_HOST", "127.0.0.1"),
-                port=int(os.environ.get("EMBEDDING_PORT", "8001")))
+    # Local development: honour EMBEDDING_HOST / EMBEDDING_PORT.
+    # Render injects PORT and passes it via the start command; this block is
+    # not reached in production.
+    uvicorn.run(
+        app,
+        host=os.environ.get("EMBEDDING_HOST", "127.0.0.1"),
+        port=int(os.environ.get("EMBEDDING_PORT", "8001")),
+    )

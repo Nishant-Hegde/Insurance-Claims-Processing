@@ -1,0 +1,113 @@
+##############################################################################
+# render.yaml — ClaimGuard Blueprint
+#
+# Render Infrastructure-as-Code for the three-service ClaimGuard stack:
+#   1. claimguard-web       Next.js 16 web application   (Web Service)
+#   2. claimguard-embedding Python FastAPI embedding svc  (Private Service)
+#   3. claimguard-db        PostgreSQL 16 + pgvector      (Managed PostgreSQL)
+#
+# HOW TO USE
+#   1. Push this file to the root of the shared GitHub repository.
+#   2. In Render dashboard → "New Blueprint Instance" → connect the repo.
+#   3. Render will provision all three resources in one shot.
+#   4. After provisioning, follow RENDER_DEPLOYMENT_GUIDE.md to initialise
+#      the database (pgvector, schema, migrations, seed) and confirm the
+#      embedding service started successfully before opening traffic.
+#
+# NOTES ON INTERNAL NETWORKING
+#   Render Private Services are reachable only by other services in the same
+#   Render project over the private network (hostname ending in .internal).
+#   The embedding service is therefore configured as a Private Service — it
+#   is never exposed to the public internet.
+#
+# ENVIRONMENT VARIABLES THAT MUST BE SET MANUALLY IN THE RENDER DASHBOARD
+#   After blueprint deploy, open each service → Environment tab and supply:
+#     claimguard-web:
+#       DATABASE_URL       — copy from "claimguard-db" connection string page
+#       NEXT_PUBLIC_APP_URL — your Render-assigned public URL (e.g. https://claimguard-web.onrender.com)
+#     (EMBEDDING_SERVICE_URL is auto-wired via the fromService reference below)
+##############################################################################
+
+databases:
+  - name: claimguard-db
+    databaseName: claimguard_demo
+    # Render Managed PostgreSQL 16 — closest to our local PostgreSQL 16.15.
+    # pgvector must be enabled manually after provisioning; see RENDER_DEPLOYMENT_GUIDE.md.
+    plan: starter           # 1 GB RAM, 10 GB SSD — upgrade to standard for production
+    region: oregon          # change to match your users (frankfurt, singapore, ohio…)
+    postgresMajorVersion: "16"
+
+services:
+
+  ##############################################################################
+  # 1. Python FastAPI embedding service — Private Service
+  #    Private services are only reachable from within the same Render project.
+  #    The model (~90 MB) is downloaded from Hugging Face on first start.
+  ##############################################################################
+  - type: worker            # "worker" = private service (no public port)
+    name: claimguard-embedding
+    runtime: python
+    region: oregon          # must match claimguard-web so private networking works
+    plan: starter           # 512 MB RAM minimum; standard (1 GB) recommended — see TASK 3 notes
+    rootDir: embedding-service
+    buildCommand: pip install -r requirements.txt
+    # Bind to 0.0.0.0 so Render's internal proxy can reach the service.
+    # PORT is injected by Render at runtime.
+    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.0"
+      # Keep the same model identity the database already knows about.
+      - key: EMBEDDING_HF_MODEL
+        value: sentence-transformers/all-MiniLM-L6-v2
+      - key: EMBEDDING_MODEL_NAME
+        value: sentence-transformers/all-MiniLM-L6-v2
+      - key: EMBEDDING_MODEL_VERSION
+        value: normalized-v1
+
+  ##############################################################################
+  # 2. Next.js web application — Web Service (public)
+  ##############################################################################
+  - type: web
+    name: claimguard-web
+    runtime: node
+    region: oregon
+    plan: starter           # 512 MB RAM; upgrade to standard for production load
+    rootDir: backend
+    buildCommand: npm ci && npm run build
+    # Next.js reads $PORT automatically when started with `next start`.
+    startCommand: npm run start
+    healthCheckPath: /api/auth/me   # returns 401 (not 5xx) when unauthenticated — healthy
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+
+      # DATABASE_URL — wired from the managed database connection string.
+      # Render injects the internal connection string automatically.
+      - key: DATABASE_URL
+        fromDatabase:
+          name: claimguard-db
+          property: connectionString
+
+      # EMBEDDING_SERVICE_URL — point at the private service using its internal
+      # hostname. Render exposes private services on port 10000 internally.
+      - key: EMBEDDING_SERVICE_URL
+        fromService:
+          name: claimguard-embedding
+          type: worker
+          property: hostport
+
+      # Public URL of this service itself — used for absolute redirects and
+      # CSRF / CORS origin checks if you add them later.
+      # Set this manually in the Render dashboard after first deploy when
+      # you know the assigned subdomain.
+      - key: NEXT_PUBLIC_APP_URL
+        sync: false         # must be filled in manually
+
+      # SCREENING_TOP_K — optional, default 5 is fine for demo.
+      # Uncomment and adjust if you need a different value.
+      # - key: SCREENING_TOP_K
+      #   value: "5"
