@@ -154,21 +154,31 @@ Expected output:
 
 ## 7. Database migration and seed execution
 
-Run each file in this exact order. Each command must exit with code 0 before proceeding.
+Run each file in this **exact** dependency order (matching `README.md`). Each command must exit with code 0 before proceeding.
 
-### 7a. Base schema
+### 7a. Base schema and initial seed
 
 ```bash
 psql -v ON_ERROR_STOP=1 "<OWNER_URL>" \
   -f database/schema/claimguard_schema_v4.sql
+
+psql -v ON_ERROR_STOP=1 "<OWNER_URL>" \
+  -f database/seed/claimguard_seed_v1.sql
 ```
 
-### 7b. Migrations (001 → 005 in order)
+### 7b. Auth migration and demo login passwords
 
 ```bash
 psql -v ON_ERROR_STOP=1 "<OWNER_URL>" \
   -f database/migrations/001_user_session_auth.sql
 
+psql -v ON_ERROR_STOP=1 "<OWNER_URL>" \
+  -f database/seed/claimguard_demo_passwords_v1.sql
+```
+
+### 7c. Migrations 002 → 004, real-embedding reference cases, and DB roles (005)
+
+```bash
 psql -v ON_ERROR_STOP=1 "<OWNER_URL>" \
   -f database/migrations/002_risk_rule_fk_and_procedure.sql
 
@@ -179,16 +189,18 @@ psql -v ON_ERROR_STOP=1 "<OWNER_URL>" \
   -f database/migrations/004_workflow_guards.sql
 
 psql -v ON_ERROR_STOP=1 "<OWNER_URL>" \
+  -f database/seed/claimguard_reference_cases_v2.sql
+
+psql -v ON_ERROR_STOP=1 "<OWNER_URL>" \
   -f database/migrations/005_db_roles.sql
 ```
 
-### 7c. Create the limited login role for the web app
+### 7d. Create the limited login role for the web app
 
-```sql
--- Run this interactively in psql, or save to a temporary file.
--- Choose a strong password and record it — you will enter it in Render.
--- Never commit this command to the repository.
-psql "<OWNER_URL>" -c "
+```bash
+# Choose a strong password and record it — you will enter it in Render.
+# Never commit this command or password to the repository.
+psql -v ON_ERROR_STOP=1 "<OWNER_URL>" -c "
   CREATE ROLE claimguard_web LOGIN PASSWORD '<your-strong-password>'
   IN ROLE claimguard_app;
 "
@@ -197,26 +209,11 @@ psql "<OWNER_URL>" -c "
 > [!IMPORTANT]
 > Save the password you choose here. You will need it in step 10 to override `DATABASE_URL` in Render with the `claimguard_web` credentials.
 
-### 7d. Seed data
-
-```bash
-# Reference fraud cases (must come before main seed — FK dependency)
-psql -v ON_ERROR_STOP=1 "<OWNER_URL>" \
-  -f database/seed/claimguard_reference_cases_v2.sql
-
-# Demo users with hashed passwords
-psql -v ON_ERROR_STOP=1 "<OWNER_URL>" \
-  -f database/seed/claimguard_demo_passwords_v1.sql
-
-# Main demo data (policies, claims, screenings, reviews…)
-psql -v ON_ERROR_STOP=1 "<OWNER_URL>" \
-  -f database/seed/claimguard_seed_v1.sql
-```
-
-### 7e. Verify row counts
+### 7e. Verify row counts and extensions
 
 ```bash
 psql "<OWNER_URL>" -c "
+  SELECT extname, extversion FROM pg_extension WHERE extname = 'vector';
   SELECT
     (SELECT count(*) FROM app_user)             AS users,
     (SELECT count(*) FROM policy)               AS policies,
@@ -281,9 +278,17 @@ After blueprint deployment, verify or override these variables in the Render das
 | Variable | Auto-wired? | Action required |
 |----------|-------------|-----------------|
 | `DATABASE_URL` | ✅ Yes (owner string) | **Override** with the `claimguard_web` user URL (see note below) |
-| `EMBEDDING_SERVICE_URL` | ✅ Yes (internal host) | Verify it points to `claimguard-embedding` |
+| `EMBEDDING_SERVICE_HOST` | ✅ Yes (`hostname:port`) | No action — application code prepends `http://` automatically |
 | `NODE_ENV` | ✅ Yes (`production`) | No action |
 | `NEXT_PUBLIC_APP_URL` | ❌ Manual | Enter your Render public URL (e.g. `https://claimguard-web.onrender.com`) |
+
+> [!NOTE]
+> **`EMBEDDING_SERVICE_URL` does not need to be set on Render.** The application resolves the embedding endpoint with this priority:
+> 1. `EMBEDDING_SERVICE_URL` if explicitly set (useful for local overrides)
+> 2. `http://${EMBEDDING_SERVICE_HOST}` — auto-wired from the pserv private service
+> 3. `http://127.0.0.1:8001` — local development fallback
+>
+> On Render, only `EMBEDDING_SERVICE_HOST` is set (by `render.yaml`); the application constructs the full URL with the correct scheme automatically.
 
 > [!IMPORTANT]
 > **Override `DATABASE_URL`** with the limited login role credentials:
@@ -323,15 +328,23 @@ Render automatically provisions a TLS certificate for every Web Service.
 
 Run these checks in order after all services are live.
 
-### 12a. Embedding service health
+### 12a. Next.js health check
 
 ```bash
-# From claimguard-web Render Shell:
-curl http://<embedding-internal-hostname>/health
+# Public endpoint — no auth required:
+curl https://claimguard-web.onrender.com/api/health
+```
+✅ Expected: `{"status":"ok"}` with HTTP 200
+
+### 12b. Embedding service health
+
+```bash
+# From claimguard-web Render Shell (pserv has no public URL):
+curl http://$EMBEDDING_SERVICE_HOST/health
 ```
 ✅ Expected: `"status":"ok"`, `"error":null`
 
-### 12b. Database connectivity
+### 12c. Database connectivity
 
 ```bash
 # From claimguard-web Render Shell:
@@ -343,10 +356,11 @@ p.query('SELECT current_user, current_database()').then(r => { console.log(r.row
 ```
 ✅ Expected: `claimguard_web` as user, `claimguard_demo` as database.
 
-### 12c. Application smoke tests
+### 12d. Application smoke tests
 
 | URL | Expected |
 |-----|----------|
+| `https://claimguard-web.onrender.com/api/health` | `200 {"status":"ok"}` |
 | `https://claimguard-web.onrender.com/` | Redirect to `/login` |
 | `https://claimguard-web.onrender.com/login` | Login form renders |
 | `https://claimguard-web.onrender.com/api/auth/me` | `401 {"error":"Please sign in."}` |
@@ -453,21 +467,20 @@ The seed files use fixed UUIDs and are idempotent — re-running them on a schem
 Execute in this exact sequence:
 
 ```
-1.  Commit render.yaml, app.py, .env.example to main branch
+1.  Commit deployment changes on main branch and push to GitHub
 2.  Connect GitHub repo to Render (step 3)
 3.  Deploy blueprint → all three resources provisioned (step 4)
 4.  Wait for claimguard-db status: Available (step 5)
 5.  Enable pgvector extension (step 6)
-6.  Run schema: claimguard_schema_v4.sql (step 7a)
-7.  Run migrations 001-005 in order (step 7b)
-8.  Create claimguard_web login role (step 7c)
-9.  Run seed files in order (step 7d)
-10. Wait for claimguard-embedding: model loaded (step 8)
-11. Override DATABASE_URL in claimguard-web with claimguard_web credentials (step 10)
-12. Set NEXT_PUBLIC_APP_URL (step 10)
-13. Trigger manual redeploy of claimguard-web to pick up new env vars (step 9)
-14. Run post-deployment verification (step 12)
-15. Share the public URL
+6.  Run schema + seed_v1 + 001 + demo_passwords_v1 (steps 7a-7b)
+7.  Run migrations 002-004 + reference_cases_v2 + 005 (step 7c)
+8.  Create claimguard_web login role (step 7d)
+9.  Wait for claimguard-embedding: model loaded (step 8)
+10. Override DATABASE_URL in claimguard-web with claimguard_web credentials (step 10)
+11. Set NEXT_PUBLIC_APP_URL (step 10)
+12. Trigger manual redeploy of claimguard-web to pick up new env vars (step 9)
+13. Run post-deployment verification (step 12)
+14. Share the public URL
 ```
 
 ---
@@ -476,8 +489,12 @@ Execute in this exact sequence:
 
 | File | Action | Purpose |
 |------|--------|---------|
-| `render.yaml` | **Created** | Render Blueprint — all three services |
+| `render.yaml` | **Created/Updated** | Render Blueprint — all three services + CPU PyTorch build + HF cache |
+| `backend/proxy.ts` | **Updated** | Added `/api/health` to `PUBLIC_PATHS` |
+| `backend/app/api/health/route.ts` | **Created** | Unauthenticated `GET /api/health` returning `200 {"status":"ok"}` |
+| `backend/app/lib/embedding.ts` | **Updated** | Priority resolution: `EMBEDDING_SERVICE_URL` → `http://$EMBEDDING_SERVICE_HOST` → `127.0.0.1:8001` |
+| `backend/app/db/pool.ts` | **Updated** | Conditional TLS (`rejectUnauthorized: false`) for Render Managed PostgreSQL |
 | `backend/.env.example` | **Updated** | Full variable reference with Render annotations |
 | `embedding-service/app.py` | **Updated** | Added `0.0.0.0` bind support for Render (`$PORT`) |
 | `database/scripts/render_init_order.sql` | **Created** | Documents safe DB initialisation order |
-| `RENDER_DEPLOYMENT_GUIDE.md` | **Created** | This guide |
+| `RENDER_DEPLOYMENT_GUIDE.md` | **Created/Updated** | This guide |

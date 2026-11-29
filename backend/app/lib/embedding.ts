@@ -23,7 +23,17 @@ export class EmbeddingUnavailableError extends Error {
 }
 
 function serviceUrl(): string {
-  return (process.env.EMBEDDING_SERVICE_URL ?? "http://127.0.0.1:8001").replace(/\/+$/, "");
+  // Resolution priority (Render-compatible, local-safe):
+  //   1. EMBEDDING_SERVICE_URL — explicit full URL, used if set.
+  //   2. EMBEDDING_SERVICE_HOST — auto-wired by render.yaml fromService hostport
+  //      (returns "hostname:port" with no scheme); we prepend "http://".
+  //   3. Local fallback: http://127.0.0.1:8001
+  const url =
+    process.env.EMBEDDING_SERVICE_URL ??
+    (process.env.EMBEDDING_SERVICE_HOST
+      ? `http://${process.env.EMBEDDING_SERVICE_HOST}`
+      : "http://127.0.0.1:8001");
+  return url.replace(/\/+$/, "");
 }
 
 export async function embedText(text: string): Promise<Embedding> {

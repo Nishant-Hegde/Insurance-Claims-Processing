@@ -21,11 +21,12 @@
 #   is never exposed to the public internet.
 #
 # ENVIRONMENT VARIABLES THAT MUST BE SET MANUALLY IN THE RENDER DASHBOARD
-#   After blueprint deploy, open each service → Environment tab and supply:
-#     claimguard-web:
-#       DATABASE_URL       — copy from "claimguard-db" connection string page
-#       NEXT_PUBLIC_APP_URL — your Render-assigned public URL (e.g. https://claimguard-web.onrender.com)
-#     (EMBEDDING_SERVICE_URL is auto-wired via the fromService reference below)
+#   After blueprint deploy, open claimguard-web → Environment tab and:
+#     1. Override DATABASE_URL with the limited `claimguard_web` login role
+#        created during DB initialization (do not run the web app as DB owner).
+#     2. Set NEXT_PUBLIC_APP_URL to your Render public URL
+#        (e.g. https://claimguard-web.onrender.com).
+#   (EMBEDDING_SERVICE_HOST is auto-wired via the fromService reference below)
 ##############################################################################
 
 databases:
@@ -40,24 +41,36 @@ databases:
 services:
 
   ##############################################################################
-  # 1. Python FastAPI embedding service — Private Service
-  #    Private services are only reachable from within the same Render project.
+  # 1. Python FastAPI embedding service — Private Service (pserv)
+  #    pserv is the correct Render type for an internal HTTP service:
+  #      - reachable only by other services in the same project (private network)
+  #      - supports fromService hostport references
+  #      - uses TCP socket health checks (not HTTP healthCheckPath — pserv does
+  #        not support healthCheckPath; Render validates TCP port binding instead)
   #    The model (~90 MB) is downloaded from Hugging Face on first start.
   ##############################################################################
-  - type: worker            # "worker" = private service (no public port)
+  - type: pserv             # "pserv" = private service with an internal HTTP port
     name: claimguard-embedding
     runtime: python
     region: oregon          # must match claimguard-web so private networking works
     plan: starter           # 512 MB RAM minimum; standard (1 GB) recommended — see TASK 3 notes
     rootDir: embedding-service
-    buildCommand: pip install -r requirements.txt
+    buildCommand: >-
+      pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0 &&
+      pip install -r requirements.txt &&
+      python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2', device='cpu')"
     # Bind to 0.0.0.0 so Render's internal proxy can reach the service.
     # PORT is injected by Render at runtime.
     startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
-    healthCheckPath: /health
+    # NOTE: healthCheckPath is NOT supported for pserv (private services use TCP checks only).
+    # Render verifies liveness by confirming the port is accepting TCP connections.
     envVars:
       - key: PYTHON_VERSION
         value: "3.13.0"
+      # Cache the Hugging Face model inside the project dir during build so
+      # startup loads from disk in seconds instead of re-downloading.
+      - key: HF_HOME
+        value: ./.hf_cache
       # Keep the same model identity the database already knows about.
       - key: EMBEDDING_HF_MODEL
         value: sentence-transformers/all-MiniLM-L6-v2
@@ -78,7 +91,7 @@ services:
     buildCommand: npm ci && npm run build
     # Next.js reads $PORT automatically when started with `next start`.
     startCommand: npm run start
-    healthCheckPath: /api/auth/me   # returns 401 (not 5xx) when unauthenticated — healthy
+    healthCheckPath: /api/health    # lightweight 200 OK, no auth required
     envVars:
       - key: NODE_VERSION
         value: "22"
@@ -92,12 +105,14 @@ services:
           name: claimguard-db
           property: connectionString
 
-      # EMBEDDING_SERVICE_URL — point at the private service using its internal
-      # hostname. Render exposes private services on port 10000 internally.
-      - key: EMBEDDING_SERVICE_URL
+      # EMBEDDING_SERVICE_HOST — auto-wired from the pserv private service.
+      # fromService property: hostport returns "hostname:port" (no scheme).
+      # embedding.ts resolves the full URL as: http://${EMBEDDING_SERVICE_HOST}
+      # No manual step needed — the application code handles scheme injection.
+      - key: EMBEDDING_SERVICE_HOST
         fromService:
           name: claimguard-embedding
-          type: worker
+          type: pserv
           property: hostport
 
       # Public URL of this service itself — used for absolute redirects and

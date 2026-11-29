@@ -2,26 +2,26 @@
 -- ClaimGuard — Render PostgreSQL Initialisation Script
 -- =============================================================================
 -- Run this ONCE against the brand-new Render managed database, as the
--- database owner (the credentials on the Render "claimguard-db" connection
--- string page).  This script is SAFE to run only on an empty database.
+-- database owner (the credentials on the Render "claimguard-db" info page).
+-- This script is SAFE to run only on an empty database.
 --
 -- DO NOT run this against your local Docker database.
 --
--- Steps encoded here (run in this exact order):
---   1. Enable pgvector extension
---   2. Apply base schema (claimguard_schema_v4.sql)
---   3. Apply migrations 001 → 005
---   4. Create the limited login role used by the web app
---   5. Apply reference-case seed data
---   6. Apply demo user seed data (passwords)
---   7. Apply main demo seed (policies, claims, screenings…)
+-- Exact verified dependency order (matches README.md):
+--   1. Enable pgvector extension (also included in claimguard_schema_v4.sql)
+--   2. database/schema/claimguard_schema_v4.sql
+--   3. database/seed/claimguard_seed_v1.sql
+--   4. database/migrations/001_user_session_auth.sql
+--   5. database/seed/claimguard_demo_passwords_v1.sql
+--   6. database/migrations/002_risk_rule_fk_and_procedure.sql
+--   7. database/migrations/003_reference_case_versioning.sql
+--   8. database/migrations/004_workflow_guards.sql
+--   9. database/seed/claimguard_reference_cases_v2.sql
+--  10. database/migrations/005_db_roles.sql
+--  11. CREATE ROLE claimguard_web LOGIN PASSWORD '<strong-password>' IN ROLE claimguard_app;
 --
--- See RENDER_DEPLOYMENT_GUIDE.md §4-5 for the exact psql command sequence.
+-- See RENDER_DEPLOYMENT_GUIDE.md §6-7 for the exact psql command sequence.
 -- =============================================================================
 
 -- Step 1: pgvector (must be first; schema references vector type)
 CREATE EXTENSION IF NOT EXISTS vector;
-
--- Remaining steps are run as separate files via psql -f; see the guide.
--- This file exists only to document the initialisation order and can be used
--- as a checklist.  Run each file individually so errors are easy to isolate.
