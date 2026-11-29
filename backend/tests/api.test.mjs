@@ -168,8 +168,10 @@ test("12 policyholder's view of the same claim has no fraud evidence", async () 
 test("13 an unrelated claim scores low", async () => {
   const r = await as.holder("/api/claims", {
     method: "POST",
-    body: { policyId: ANANYA_POLICY, incidentDate: "2026-10-28", claimedAmount: 3200.5,
-            description: "My daughter's school laptop slipped off the dining table at home and the screen cracked." },
+    body: {
+      policyId: ANANYA_POLICY, incidentDate: "2026-10-28", claimedAmount: 3200.5,
+      description: "My daughter's school laptop slipped off the dining table at home and the screen cracked."
+    },
   });
   assert.equal(r.status, 201);
   const d = await as.adjuster(`/api/claims/${r.body.claimId}`);
@@ -259,14 +261,43 @@ test("21 policyholder reads and dismisses own notifications; another user cannot
   assert.ok(all.body.notifications.some((n) => n.notificationId === approved.notificationId), "kept as history");
 });
 
+
 // ---------------------------------------------------------------- admin (FR-11/17)
 test("22 admin issues a policy; duplicate number and non-policyholder holder are refused", async () => {
-  const body = { holderId: "a3000000-0000-0000-0000-000000000003", policyNumber: "POL-2026-9101", effectiveDate: "2026-11-01", expiryDate: "2027-11-01" };
-  assert.equal((await as.admin("/api/admin/policies", { method: "POST", body })).status, 201);
-  assert.equal((await as.admin("/api/admin/policies", { method: "POST", body })).status, 409);
-  const adj = await as.admin("/api/admin/policies", { method: "POST", body: { ...body, policyNumber: "POL-2026-9102", holderId: "a2000000-0000-0000-0000-000000000001" } });
+  const uniquePolicyNumber = `POL-2026-${Date.now()}`;
+
+  const body = {
+    holderId: "a3000000-0000-0000-0000-000000000003",
+    policyNumber: uniquePolicyNumber,
+    effectiveDate: "2026-11-01",
+    expiryDate: "2027-11-01"
+  };
+
+  // First issuance must succeed.
+  assert.equal(
+    (await as.admin("/api/admin/policies", { method: "POST", body })).status,
+    201
+  );
+
+  // Reusing the same policy number must be rejected.
+  assert.equal(
+    (await as.admin("/api/admin/policies", { method: "POST", body })).status,
+    409
+  );
+
+  // A non-policyholder cannot be issued a policy.
+  const adj = await as.admin("/api/admin/policies", {
+    method: "POST",
+    body: {
+      ...body,
+      policyNumber: `${uniquePolicyNumber}-INVALID`,
+      holderId: "a2000000-0000-0000-0000-000000000001"
+    }
+  });
+
   assert.equal(adj.status, 422);
 });
+
 
 test("23 deactivating a user revokes their live session; reactivation restores sign-in", async () => {
   const kavitha = await signIn("holder.kavitha@example.com", PW.POLICYHOLDER);
