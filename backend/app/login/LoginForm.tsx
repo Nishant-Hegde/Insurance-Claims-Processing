@@ -21,9 +21,15 @@ export default function LoginForm() {
       const body = (await res.json().catch(() => ({}))) as {
         error?: string;
         redirectTo?: string;
+        mustChangePassword?: boolean;
+        emailVerificationRequired?: boolean;
       };
       if (!res.ok || !body.redirectTo) {
         setError(body.error ?? "Sign-in failed.");
+        return;
+      }
+      if (body.mustChangePassword) {
+        window.location.reload();
         return;
       }
       window.location.href = body.redirectTo;

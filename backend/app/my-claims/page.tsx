@@ -1,6 +1,5 @@
-import { redirect } from "next/navigation";
 import pool from "@/app/db/pool";
-import { getSessionUser, homePathFor } from "@/app/lib/auth";
+import { requirePageUser } from "@/app/lib/auth";
 import SimpleShell from "@/app/components/SimpleShell";
 import { STATUS_LABEL, fmtDate, money, shortClaimId } from "@/app/lib/format";
 
@@ -8,9 +7,7 @@ export const metadata = { title: "My claims | ClaimGuard" };
 
 // Policyholders see only their own claims (ownership enforced in SQL).
 export default async function MyClaimsPage() {
-  const user = await getSessionUser();
-  if (!user) redirect("/login");
-  if (user.role !== "POLICYHOLDER") redirect(homePathFor(user.role));
+  const user = await requirePageUser("POLICYHOLDER");
 
   const { rows } = await pool.query<{
     claim_id: string;

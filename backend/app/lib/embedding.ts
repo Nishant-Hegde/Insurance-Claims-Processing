@@ -1,11 +1,29 @@
 /**
- * Client for the ClaimGuard embedding service (embedding-service/, FastAPI).
- * Server-only: called from route handlers and server components.
+ * Embedding provider client for ClaimGuard (server-only).
+ *
+ * Provider selection:
+ *   1. Cloudflare Workers AI REST API (@cf/baai/bge-small-en-v1.5, 384-dim, cls pooling)
+ *      when CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are both configured.
+ *   2. FastAPI embedding service (embedding-service/, MiniLM fallback) when Cloudflare
+ *      credentials are absent, preserving local development and Render compatibility.
  */
 import pool from "@/app/db/pool";
+import {
+  EMBEDDING_DIMENSION,
+  DEFAULT_CLOUDFLARE_MODEL,
+  DEFAULT_CLOUDFLARE_VERSION,
+  DEFAULT_CLOUDFLARE_POOLING,
+  CLOUDFLARE_CHUNK_MAX_CHARS,
+  CLOUDFLARE_CHUNK_OVERLAP_CHARS,
+  EmbeddingUnavailableError,
+  resolveCloudflarePooling,
+  chunkText,
+  validateAndNormalizeVector,
+  meanPoolAndNormalize,
+  parseCloudflareEmbeddingResponse,
+} from "./embedding_core.mjs";
 
-export const EMBEDDING_DIMENSION = 384;
-const TIMEOUT_MS = 15_000;
+export type CloudflarePooling = "cls" | "mean";
 
 export interface Embedding {
   modelName: string;
@@ -14,13 +32,22 @@ export interface Embedding {
   vector: number[];
 }
 
-/** Thrown when the service is down, slow, or returns something unusable. */
-export class EmbeddingUnavailableError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "EmbeddingUnavailableError";
-  }
-}
+export {
+  EMBEDDING_DIMENSION,
+  DEFAULT_CLOUDFLARE_MODEL,
+  DEFAULT_CLOUDFLARE_VERSION,
+  DEFAULT_CLOUDFLARE_POOLING,
+  CLOUDFLARE_CHUNK_MAX_CHARS,
+  CLOUDFLARE_CHUNK_OVERLAP_CHARS,
+  EmbeddingUnavailableError,
+  resolveCloudflarePooling,
+  chunkText,
+  validateAndNormalizeVector,
+  meanPoolAndNormalize,
+  parseCloudflareEmbeddingResponse,
+};
+
+const TIMEOUT_MS = 30_000;
 
 function serviceUrl(): string {
   // Resolution priority (Render-compatible, local-safe):
@@ -36,7 +63,54 @@ function serviceUrl(): string {
   return url.replace(/\/+$/, "");
 }
 
-export async function embedText(text: string): Promise<Embedding> {
+async function embedWithCloudflare(
+  text: string,
+  accountId: string,
+  apiToken: string
+): Promise<Embedding> {
+  const chunks = chunkText(text);
+  const modelName = process.env.CLOUDFLARE_EMBEDDING_MODEL?.trim() || DEFAULT_CLOUDFLARE_MODEL;
+  const modelVersion = process.env.EMBEDDING_MODEL_VERSION?.trim() || DEFAULT_CLOUDFLARE_VERSION;
+  const pooling = resolveCloudflarePooling(process.env.CLOUDFLARE_EMBEDDING_POOLING);
+
+  const endpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${modelName}`;
+
+  let res: Response;
+  try {
+    res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${apiToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ text: chunks, pooling }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch (err) {
+    const reason =
+      err instanceof Error && err.name === "TimeoutError"
+        ? `no response within ${TIMEOUT_MS / 1000} s`
+        : "connection failed";
+    throw new EmbeddingUnavailableError(`Cloudflare Workers AI unavailable (${reason})`);
+  }
+
+  if (!res.ok) {
+    const suffix = res.status === 429 ? " (daily quota or rate limit exceeded)" : "";
+    throw new EmbeddingUnavailableError(`Cloudflare Workers AI returned HTTP ${res.status}${suffix}`);
+  }
+
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    throw new EmbeddingUnavailableError("Cloudflare Workers AI returned invalid JSON");
+  }
+
+  return parseCloudflareEmbeddingResponse(body, modelName, modelVersion, chunks.length);
+}
+
+async function embedWithFastApi(text: string): Promise<Embedding> {
   let res: Response;
   try {
     res = await fetch(`${serviceUrl()}/embed`, {
@@ -62,22 +136,40 @@ export async function embedText(text: string): Promise<Embedding> {
     dimension?: unknown;
     embedding?: unknown;
   };
-  const vector = body.embedding;
-  if (
-    typeof body.model_name !== "string" ||
-    typeof body.model_version !== "string" ||
-    !Array.isArray(vector) ||
-    vector.length !== EMBEDDING_DIMENSION ||
-    !vector.every((x) => typeof x === "number" && Number.isFinite(x))
-  ) {
+  if (typeof body.model_name !== "string" || typeof body.model_version !== "string") {
     throw new EmbeddingUnavailableError("embedding service returned an invalid vector");
   }
+  const vector = validateAndNormalizeVector(body.embedding, "embedding service");
   return {
     modelName: body.model_name,
     modelVersion: body.model_version,
     dimension: vector.length,
-    vector: vector as number[],
+    vector,
   };
+}
+
+export async function embedText(text: string): Promise<Embedding> {
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
+
+  if (accountId && apiToken) {
+    return embedWithCloudflare(text, accountId, apiToken);
+  }
+  if (accountId || apiToken) {
+    throw new EmbeddingUnavailableError(
+      "Cloudflare Workers AI configuration incomplete (set both CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN)"
+    );
+  }
+  if (
+    process.env.VERCEL === "1" &&
+    !process.env.EMBEDDING_SERVICE_URL?.trim() &&
+    !process.env.EMBEDDING_SERVICE_HOST?.trim()
+  ) {
+    throw new EmbeddingUnavailableError(
+      "Cloudflare Workers AI credentials are required in Vercel (set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN)"
+    );
+  }
+  return embedWithFastApi(text);
 }
 
 /** pgvector text literal, e.g. "[0.1,0.2,...]"; pass as a parameter and cast with ::vector. */
@@ -86,9 +178,9 @@ export function toPgVector(vector: number[]): string {
 }
 
 /**
- * The embedding_model row for the service's model. Returns null when it is not registered:
+ * The embedding_model row for the provider's model. Returns null when it is not registered:
  * screening must then FAIL, because comparing against another model's vectors is meaningless.
- * Models are registered by the reference-case seed or scripts/reembed_reference_cases.py.
+ * Models are registered by the reference-case seed or migration script.
  */
 export async function findModelId(e: Embedding): Promise<number | null> {
   const { rows } = await pool.query<{ model_id: number }>(

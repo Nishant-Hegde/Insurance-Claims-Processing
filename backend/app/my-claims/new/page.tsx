@@ -1,15 +1,12 @@
-import { redirect } from "next/navigation";
 import pool from "@/app/db/pool";
-import { getSessionUser, homePathFor } from "@/app/lib/auth";
+import { requirePageUser } from "@/app/lib/auth";
 import SimpleShell from "@/app/components/SimpleShell";
 import NewClaimForm, { type PolicyOption } from "../NewClaimForm";
 
 export const metadata = { title: "Submit a claim | ClaimGuard" };
 
 export default async function NewClaimPage() {
-  const user = await getSessionUser();
-  if (!user) redirect("/login");
-  if (user.role !== "POLICYHOLDER") redirect(homePathFor(user.role));
+  const user = await requirePageUser("POLICYHOLDER");
 
   // Only the caller's own active policies (POST /api/claims re-checks this).
   const { rows: policies } = await pool.query<PolicyOption>(

@@ -1,5 +1,5 @@
-import { notFound, redirect } from "next/navigation";
-import { getSessionUser, homePathFor } from "@/app/lib/auth";
+import { notFound } from "next/navigation";
+import { requirePageUser } from "@/app/lib/auth";
 import { getClaimDetail } from "@/app/lib/claims";
 import { isUuid } from "@/app/lib/http";
 import { claimTimeline, outstandingRequest } from "@/app/lib/timeline";
@@ -19,9 +19,7 @@ const DOT: Record<string, string> = {
 
 // The policyholder's own claim: details, status timeline, and the answer form when asked.
 export default async function MyClaimPage({ params }: { params: Promise<{ id: string }> }) {
-  const user = await getSessionUser();
-  if (!user) redirect("/login");
-  if (user.role !== "POLICYHOLDER") redirect(homePathFor(user.role));
+  const user = await requirePageUser("POLICYHOLDER");
 
   const { id } = await params;
   if (!isUuid(id)) notFound();

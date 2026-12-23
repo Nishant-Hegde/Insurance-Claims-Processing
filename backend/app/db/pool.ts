@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import { buildPgPoolConfig } from "./ssl.mjs";
 
 // Singleton pool — reused across all API route invocations in the same
 // Node.js process. Next.js dev mode hot-reloads modules, so we store the
@@ -16,18 +17,16 @@ function createPool(): Pool {
         "Add it to backend/.env.local before starting the server."
     );
   }
-  const isLocal =
-    /^postgres(ql)?:\/\/[^@]*@(localhost|127\.0\.0\.1)(:|\/|$)/i.test(connectionString) ||
-    /sslmode=disable/i.test(connectionString);
-  const useRenderSsl =
-    !isLocal &&
-    (process.env.RENDER === "true" ||
-      /render\.com|dpg-|sslmode=(require|verify-ca|verify-full)/i.test(connectionString));
+  const { connectionString: resolvedConnectionString, ssl } = buildPgPoolConfig(
+    connectionString,
+    process.env
+  );
 
   const pool = new Pool({
-    connectionString,
-    ...(useRenderSsl ? { ssl: { rejectUnauthorized: false } } : {}),
-    max: 5,
+    connectionString: resolvedConnectionString,
+    ...(ssl !== undefined ? { ssl } : {}),
+    // Keep per-instance connections low on serverless platforms (Vercel + Supavisor).
+    max: process.env.VERCEL === "1" ? 3 : 5,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 15_000,
     application_name: "claimguard-web",

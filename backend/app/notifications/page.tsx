@@ -1,5 +1,4 @@
-import { redirect } from "next/navigation";
-import { getSessionUser } from "@/app/lib/auth";
+import { requirePageUser } from "@/app/lib/auth";
 import { listNotifications } from "@/app/lib/notifications";
 import SimpleShell from "@/app/components/SimpleShell";
 import NotificationList from "./NotificationList";
@@ -12,8 +11,7 @@ export default async function NotificationsPage({
 }: {
   searchParams: Promise<{ show?: string }>;
 }) {
-  const user = await getSessionUser();
-  if (!user) redirect("/login");
+  const user = await requirePageUser();
   const showAll = (await searchParams).show === "all";
   const items = await listNotifications(user.userId, showAll);
   const claimBase = user.role === "POLICYHOLDER" ? "/my-claims" : "/adjuster/claims";

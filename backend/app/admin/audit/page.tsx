@@ -1,6 +1,5 @@
-import { redirect } from "next/navigation";
 import pool from "@/app/db/pool";
-import { getSessionUser, homePathFor } from "@/app/lib/auth";
+import { requirePageUser } from "@/app/lib/auth";
 import { isUuid } from "@/app/lib/http";
 import { fmtDateTime, shortClaimId } from "@/app/lib/format";
 import SimpleShell from "@/app/components/SimpleShell";
@@ -21,9 +20,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)?
 
 // Admin only: the append-only audit trail written by database triggers.
 export default async function AuditPage({ searchParams }: { searchParams: Promise<Search> }) {
-  const user = await getSessionUser();
-  if (!user) redirect("/login");
-  if (user.role !== "ADMIN") redirect(homePathFor(user.role));
+  const user = await requirePageUser("ADMIN");
 
   const sp = await searchParams;
   const action = (ACTIONS as readonly string[]).includes(one(sp.action) ?? "") ? one(sp.action) : null;

@@ -1,6 +1,5 @@
-import { redirect } from "next/navigation";
 import pool from "@/app/db/pool";
-import { getSessionUser, homePathFor } from "@/app/lib/auth";
+import { requirePageUser } from "@/app/lib/auth";
 import { fmtDate, money } from "@/app/lib/format";
 import SimpleShell from "@/app/components/SimpleShell";
 import IssuePolicyForm, { type HolderOption } from "./IssuePolicyForm";
@@ -9,9 +8,7 @@ export const metadata = { title: "Policies | ClaimGuard" };
 
 // Admin only: issue policies and see each policy's claim exposure.
 export default async function PoliciesPage() {
-  const user = await getSessionUser();
-  if (!user) redirect("/login");
-  if (user.role !== "ADMIN") redirect(homePathFor(user.role));
+  const user = await requirePageUser("ADMIN");
 
   const [policies, holders, next] = await Promise.all([
     pool.query<{
