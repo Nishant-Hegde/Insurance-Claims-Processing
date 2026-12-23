@@ -1,5 +1,5 @@
-import { notFound, redirect } from "next/navigation";
-import { getSessionUser, homePathFor } from "@/app/lib/auth";
+import { notFound } from "next/navigation";
+import { requirePageUser } from "@/app/lib/auth";
 import { getClaimDetail } from "@/app/lib/claims";
 import { getCaseFile } from "@/app/lib/caseFile";
 import { isUuid } from "@/app/lib/http";
@@ -20,9 +20,7 @@ const ACTION_LABEL: Record<string, string> = {
 
 // Claims adjusters review here; admins can open it read-only.
 export default async function AdjusterClaimPage({ params }: { params: Promise<{ id: string }> }) {
-  const user = await getSessionUser();
-  if (!user) redirect("/login");
-  if (user.role === "POLICYHOLDER") redirect(homePathFor(user.role));
+  const user = await requirePageUser("CLAIMS_ADJUSTER", "ADMIN");
 
   const { id } = await params;
   if (!isUuid(id)) notFound();

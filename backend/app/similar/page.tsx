@@ -1,5 +1,4 @@
-import { redirect } from "next/navigation";
-import { getSessionUser, homePathFor } from "@/app/lib/auth";
+import { requirePageUser } from "@/app/lib/auth";
 import SimpleShell from "@/app/components/SimpleShell";
 import SimilarSearch from "./SimilarSearch";
 
@@ -7,9 +6,7 @@ export const metadata = { title: "Similarity search | ClaimGuard" };
 
 // Claims adjusters and admins: type any text, see the nearest confirmed fraud patterns.
 export default async function SimilarPage() {
-  const user = await getSessionUser();
-  if (!user) redirect("/login");
-  if (user.role === "POLICYHOLDER") redirect(homePathFor(user.role));
+  const user = await requirePageUser("CLAIMS_ADJUSTER", "ADMIN");
 
   return (
     <SimpleShell

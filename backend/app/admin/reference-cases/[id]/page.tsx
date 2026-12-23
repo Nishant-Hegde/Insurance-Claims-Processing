@@ -1,5 +1,5 @@
-import { notFound, redirect } from "next/navigation";
-import { getSessionUser, homePathFor } from "@/app/lib/auth";
+import { notFound } from "next/navigation";
+import { requirePageUser } from "@/app/lib/auth";
 import { isUuid } from "@/app/lib/http";
 import { getReferenceCase } from "@/app/lib/referenceCases";
 import SimpleShell from "@/app/components/SimpleShell";
@@ -11,9 +11,7 @@ const fmt = (iso: string) =>
   new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
 export default async function ReferenceCasePage({ params }: { params: Promise<{ id: string }> }) {
-  const user = await getSessionUser();
-  if (!user) redirect("/login");
-  if (user.role !== "ADMIN") redirect(homePathFor(user.role));
+  const user = await requirePageUser("ADMIN");
 
   const { id } = await params;
   if (!isUuid(id)) notFound();

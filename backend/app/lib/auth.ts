@@ -10,7 +10,9 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
+import type { PoolClient } from "pg";
 import pool from "@/app/db/pool";
 import type { Role, SessionUser } from "@/app/types";
 
@@ -24,10 +26,11 @@ export function hashToken(token: string): string {
 /** Creates a session row and sets the login cookie. */
 export async function createSession(
   userId: string,
-  userAgent: string | null
+  userAgent: string | null,
+  db: Pick<PoolClient, "query"> = pool
 ): Promise<void> {
   const token = randomBytes(32).toString("base64url");
-  await pool.query(
+  await db.query(
     `INSERT INTO user_session (user_id, token_hash, expires_at, user_agent)
      VALUES ($1, $2, now() + make_interval(hours => $3), $4)`,
     [userId, hashToken(token), SESSION_HOURS, userAgent?.slice(0, 300) ?? null]
@@ -50,8 +53,9 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     email: string;
     full_name: string;
     role_name: Role;
+    must_change_password: boolean;
   }>(
-    `SELECT user_id, email, full_name, role_name
+    `SELECT user_id, email, full_name, role_name, must_change_password
      FROM fn_session_principal($1)`,
     [hashToken(token)]
   );
@@ -62,6 +66,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     email: r.email,
     fullName: r.full_name,
     role: r.role_name,
+    mustChangePassword: Boolean(r.must_change_password),
   };
 }
 
@@ -80,6 +85,22 @@ export async function destroySession(): Promise<void> {
 }
 
 /**
+ * Guard for Server Component pages.
+ * Redirects unauthenticated or first-login password-pending users to /login,
+ * and enforces optional role restrictions.
+ */
+export async function requirePageUser(...allowed: Role[]): Promise<SessionUser> {
+  const user = await getSessionUser();
+  if (!user || user.mustChangePassword) {
+    redirect("/login");
+  }
+  if (allowed.length > 0 && !allowed.includes(user.role)) {
+    redirect(homePathFor(user.role));
+  }
+  return user;
+}
+
+/**
  * Guard for API route handlers.
  * Returns the user when allowed, otherwise a 401/403 response to return as-is.
  */
@@ -90,6 +111,17 @@ export async function requireRole(
   if (!user) {
     return {
       response: NextResponse.json({ error: "Please sign in." }, { status: 401 }),
+    };
+  }
+  if (user.mustChangePassword) {
+    return {
+      response: NextResponse.json(
+        {
+          error: "Password update required before accessing this resource.",
+          mustChangePassword: true,
+        },
+        { status: 403 }
+      ),
     };
   }
   if (!allowed.includes(user.role)) {

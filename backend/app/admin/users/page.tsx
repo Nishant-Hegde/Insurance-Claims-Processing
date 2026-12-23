@@ -1,6 +1,5 @@
-import { redirect } from "next/navigation";
 import pool from "@/app/db/pool";
-import { getSessionUser, homePathFor } from "@/app/lib/auth";
+import { requirePageUser } from "@/app/lib/auth";
 import SimpleShell from "@/app/components/SimpleShell";
 import { ROLE_LABELS, type Role } from "@/app/types";
 import UserStatusButton from "./UserStatusButton";
@@ -9,9 +8,7 @@ export const metadata = { title: "Users & sessions | ClaimGuard" };
 
 // Admin only: every user, their role, live sessions, and activation.
 export default async function AdminUsersPage() {
-  const user = await getSessionUser();
-  if (!user) redirect("/login");
-  if (user.role !== "ADMIN") redirect(homePathFor(user.role));
+  const user = await requirePageUser("ADMIN");
 
   const { rows } = await pool.query<{
     user_id: string;

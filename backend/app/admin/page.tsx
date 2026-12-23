@@ -1,6 +1,5 @@
-import { redirect } from "next/navigation";
 import pool from "@/app/db/pool";
-import { getSessionUser, homePathFor } from "@/app/lib/auth";
+import { requirePageUser } from "@/app/lib/auth";
 import { STATUS_LABEL, fmtDate, fmtDateTime, shortClaimId } from "@/app/lib/format";
 import SimpleShell from "@/app/components/SimpleShell";
 
@@ -38,9 +37,7 @@ const RISK_COLOR: Record<string, string> = { HIGH: "#d64545", MEDIUM: "#e6a23c",
 
 // Admin reports: each card reads one reporting view from the schema (FR-12 / FR-21).
 export default async function AdminReportsPage() {
-  const user = await getSessionUser();
-  if (!user) redirect("/login");
-  if (user.role !== "ADMIN") redirect(homePathFor(user.role));
+  const user = await requirePageUser("ADMIN");
 
   const [status, risk, refs, workload, stale] = await Promise.all([
     pool.query<{ claim_status: string; screening_status: string; review_required: boolean; claim_count: string }>(

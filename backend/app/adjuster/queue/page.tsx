@@ -1,5 +1,4 @@
-import { redirect } from "next/navigation";
-import { getSessionUser, homePathFor } from "@/app/lib/auth";
+import { requirePageUser } from "@/app/lib/auth";
 import { isIsoDate } from "@/app/lib/http";
 import {
   loadQueue,
@@ -39,9 +38,7 @@ function Highlighted({ text }: { text: string }) {
 
 // Claims adjusters (and admins, read-only): open claims needing attention.
 export default async function QueuePage({ searchParams }: { searchParams: Promise<Search> }) {
-  const user = await getSessionUser();
-  if (!user) redirect("/login");
-  if (user.role === "POLICYHOLDER") redirect(homePathFor(user.role));
+  const user = await requirePageUser("CLAIMS_ADJUSTER", "ADMIN");
 
   const sp = await searchParams;
   const q = one(sp.q)?.slice(0, 200) ?? null;

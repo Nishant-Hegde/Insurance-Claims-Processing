@@ -20,6 +20,7 @@ export interface SessionUser {
   email: string;
   fullName: string;
   role: Role;
+  mustChangePassword: boolean;
 }
 
 export interface DashboardStats {

@@ -1,14 +1,11 @@
-import { redirect } from "next/navigation";
-import { getSessionUser, homePathFor } from "@/app/lib/auth";
+import { requirePageUser } from "@/app/lib/auth";
 import SimpleShell from "@/app/components/SimpleShell";
 import ReferenceCaseForm from "../ReferenceCaseForm";
 
 export const metadata = { title: "New reference case | ClaimGuard" };
 
 export default async function NewReferenceCasePage() {
-  const user = await getSessionUser();
-  if (!user) redirect("/login");
-  if (user.role !== "ADMIN") redirect(homePathFor(user.role));
+  const user = await requirePageUser("ADMIN");
 
   return (
     <SimpleShell

@@ -5,7 +5,16 @@ import type { NextRequest } from "next/server";
 // The real session and role checks happen against the database in
 // app/lib/auth.ts, inside each page and API route.
 const SESSION_COOKIE = "cg_session";
-const PUBLIC_PATHS = ["/login", "/api/auth/login", "/api/health"];
+const PUBLIC_PATHS = [
+  "/login",
+  "/register",
+  "/verify-email",
+  "/api/auth/login",
+  "/api/auth/register",
+  "/api/auth/verify-email",
+  "/api/auth/resend-verification",
+  "/api/health",
+];
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
